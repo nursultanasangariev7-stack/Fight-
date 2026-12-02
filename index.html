@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>STICKMAN FIGHTER: BLOOD & COMBOS</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #111; touch-action: none; user-select: none; font-family: 'Courier New', Courier, monospace; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  
+  /* UI (Полоски здоровья) */
+  #ui-top { position: absolute; top: 20px; left: 20px; right: 20px; z-index: 10; display: flex; justify-content: space-between; align-items: flex-start; }
+  
+  .hp-container { width: 40%; height: 20px; background: #222; border: 2px solid #555; border-radius: 10px; overflow: hidden; position: relative; }
+  .hp-bar { height: 100%; width: 100%; transition: width 0.1s; }
+  #p1-hp { background: #0f0; float: left; box-shadow: 0 0 10px #0f0; }
+  #p2-hp { background: #f00; float: right; box-shadow: 0 0 10px #f00; }
+  
+  /* Комбо-счетчик */
+  #combo-text { position: absolute; top: 100px; left: 50%; transform: translateX(-50%); font-size: 40px; color: #ffaa00; font-family: Impact, sans-serif; text-shadow: 2px 2px 0 #000, 0 0 20px #ffaa00; opacity: 0; transition: opacity 0.2s; z-index: 20; }
+
+  /* Меню */
+  .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 100; display: none; flex-direction: column; justify-content: center; align-items: center; }
+  .overlay h1 { color: #fff; font-size: 40px; margin-bottom: 20px; text-align: center; text-shadow: 3px 3px 0 #f00; font-family: Impact, sans-serif; letter-spacing: 2px; }
+  .overlay h2 { color: #fff; font-size: 28px; margin-bottom: 20px; text-shadow: 2px 2px 0 #000; }
+  .btn-main { padding: 15px 40px; font-size: 20px; background: #222; color: #fff; border: 2px solid #fff; border-radius: 8px; cursor: pointer; margin: 10px; text-transform: uppercase; font-weight: bold; box-shadow: 0 0 15px rgba(255,255,255,0.2);}
+  .btn-main:active { transform: scale(0.95); }
+
+  /* Кнопки управления */
+  #controls { position: absolute; bottom: 0; left: 0; width: 100%; height: 150px; z-index: 20; display: none; justify-content: space-between; pointer-events: none; }
+  .control-group { display: flex; padding: 20px; gap: 10px; pointer-events: auto; align-items: flex-end; }
+  
+  .btn-ctrl { width: 65px; height: 65px; border-radius: 50%; background: rgba(255,255,255,0.1); border: 2px solid rgba(255,255,255,0.4); color: #fff; font-size: 20px; font-weight: bold; display: flex; align-items: center; justify-content: center; user-select: none; backdrop-filter: blur(4px); }
+  .btn-ctrl:active { background: rgba(255,255,255,0.4); transform: scale(0.9); }
+  
+  #btn-left { margin-bottom: 20px; }
+  #btn-right { margin-bottom: 20px; }
+  #btn-jump { background: rgba(0,150,255,0.2); border-color: #09f; color: #09f; }
+  #btn-punch { background: rgba(255,150,0,0.2); border-color: #fa0; color: #fa0; width: 75px; height: 75px; }
+  #btn-kick { background: rgba(255,0,0,0.2); border-color: #f00; color: #f00; width: 75px; height: 75px; }
+
+  /* Кровь на экране */
+  .blood-splatter { position: absolute; background: #a00; border-radius: 50%; pointer-events: none; filter: blur(1px); z-index: 50; }
+</style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  
+  <div id="ui-top">
+    <div class="hp-container"><div id="p1-hp" class="hp-bar"></div></div>
+    <div class="hp-container"><div id="p2-hp" class="hp-bar"></div></div>
+  </div>
+  <div id="combo-text">COMBO x0</div>
+
+  <div id="menu" class="overlay" style="display: flex;">
+    <h1>STICKMAN BLOOD</h1>
+    <p style="color:#aaa; margin-bottom:20px; text-align:center;">Уничтожь врага. Бей руками и ногами.</p>
+    <button class="btn-main" id="start-btn" style="color: #f00; border-color: #f00;">В БОЙ</button>
+  </div>
+
+  <div id="game-over" class="overlay">
+    <h2 id="result-text">ПОБЕДА!</h2>
+    <button class="btn-main" id="restart-btn">ЗАНОВО</button>
+  </div>
+
+  <div id="controls">
+    <div class="control-group">
+      <div class="btn-ctrl" id="btn-left">◀</div>
+      <div class="btn-ctrl" id="btn-right">▶</div>
+      <div class="btn-ctrl" id="btn-jump">⬆</div>
+    </div>
+    <div class="control-group">
+      <div class="btn-ctrl" id="btn-kick">НОГА</div>
+      <div class="btn-ctrl" id="btn-punch">РУКА</div>
+    </div>
+  </div>
+
+<script>
+// --- НАСТРОЙКИ ---
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let W, H;
+
+function resize() { W = window.innerWidth; H = window.innerHeight; canvas.width = W; canvas.height = H; }
+window.addEventListener('resize', resize);
+resize();
+
+// --- ЗВУКИ ---
+let audioCtx;
+function initAudio() { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
+function playSound(type) {
+    if (!audioCtx) return; const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    if (type === 'punch') { osc.type='sawtooth'; osc.frequency.setValueAtTime(150, now); osc.frequency.exponentialRampToValueAtTime(50, now+0.1); gain.gain.setValueAtTime(0.3, now); gain.gain.exponentialRampToValueAtTime(0.01, now+0.1); osc.start(now); osc.stop(now+0.1); }
+    else if (type === 'swing') { osc.type='triangle'; osc.frequency.setValueAtTime(300, now); osc.frequency.exponentialRampToValueAtTime(100, now+0.1); gain.gain.setValueAtTime(0.1, now); gain.gain.exponentialRampToValueAtTime(0.01, now+0.1); osc.start(now); osc.stop(now+0.1); }
+    else if (type === 'ko') { osc.type='square'; osc.frequency.setValueAtTime(200, now); osc.frequency.exponentialRampToValueAtTime(20, now+0.5); gain.gain.setValueAtTime(0.5, now); gain.gain.linearRampToValueAtTime(0.01, now+0.5); osc.start(now); osc.stop(now+0.5); }
+}
+
+// --- ПЕРЕМЕННЫЕ ---
+let player, enemy, particles;
+let isPlaying = false, gameOver = false;
+let gravity = 0.6;
+let groundY = H - 80;
+let shake = 0;
+let combo = 0, comboTimer = 0;
+
+// --- СИСТЕМА ЧАСТИЦ (КРОВЬ) ---
+class Particle {
+    constructor(x, y, color) {
+        this.x = x; this.y = y;
+        this.vx = (Math.random() - 0.5) * 15;
+        this.vy = (Math.random() - 0.8) * 15;
+        this.life = 1.0;
+        this.color = color;
+        this.size = Math.random() * 5 + 2;
+    }
+    update() {
+        this.x += this.vx; this.y += this.vy; this.vy += gravity * 0.5;
+        this.vx *= 0.95; this.life -= 0.02;
+        if (this.y > groundY) { this.y = groundY; this.vy *= -0.5; this.vx *= 0.8; }
+    }
+    draw() {
+        ctx.fillStyle = this.color; ctx.globalAlpha = Math.max(0, this.life);
+        ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI*2); ctx.fill();
+        ctx.globalAlpha = 1;
+    }
+}
+
+// --- КЛАСС БОЙЦА (Анимация скелета) ---
+class Fighter {
+    constructor(x, color, isPlayer) {
+        this.x = x;
+        this.y = groundY;
+        this.vx = 0; this.vy = 0;
+        this.color = color;
+        this.isPlayer = isPlayer;
+        this.facing = isPlayer ? 1 : -1;
+        this.hp = 100;
+        this.isGrounded = true;
+        this.state = 'idle'; // idle, walk, punch, kick, hit, block
+        this.stateTimer = 0;
+        this.animTime = 0;
+        this.attackHit = false;
+    }
+
+    update() {
+        this.animTime += 0.1;
+        
+        // Гравитация и физика
+        if (!this.isGrounded) {
+            this.vy += gravity;
+            this.y += this.vy;
+            if (this.y >= groundY) {
+                this.y = groundY; this.vy = 0; this.isGrounded = true;
+                if (this.state === 'hit') this.state = 'idle';
+            }
+        }
+        
+        // Движение по X
+        this.x += this.vx;
+        this.vx *= 0.8; // Трение
+        if (Math.abs(this.vx) < 0.1) this.vx = 0;
+
+        // Ограничения экрана
+        if (this.x < 50) this.x = 50;
+        if (this.x > W - 50) this.x = W - 50;
+
+        // Таймеры состояний
+        if (this.stateTimer > 0) {
+            this.stateTimer--;
+            if (this.stateTimer === 0 && this.state !== 'hit') {
+                this.state = 'idle';
+            }
+        }
+
+        // Проверка удара (Hitbox)
+        if ((this.state === 'punch' || this.state === 'kick') && !this.attackHit) {
+            if (this.stateTimer === 10) { // Момент удара (середина анимации)
+                let dist = Math.abs(this.x - (this.isPlayer ? enemy.x : player.x));
+                let target = this.isPlayer ? enemy : player;
+                let inFront = (target.x - this.x) * this.facing > 0;
+                
+                if (dist < 100 && inFront && target.state !== 'hit') {
+                    let damage = this.state === 'kick' ? 15 : 8;
+                    target.takeDamage(damage, this.facing, this.state === 'kick');
+                    this.attackHit = true;
+                }
+            }
+        }
+    }
+
+    takeDamage(amount, direction, isHeavy) {
+        this.hp -= amount;
+        this.state = 'hit';
+        this.stateTimer = isHeavy ? 40 : 20;
+        this.vx = direction * (isHeavy ? 15 : 8);
+        
+        if (isHeavy) this.vy = -5, this.isGrounded = false;
+
+        // Кровь
+        for(let i=0; i<(isHeavy?30:15); i++) {
+            particles.push(new Particle(this.x + (direction*20), this.y - 80 + (Math.random()-0.5)*40, '#a00'));
+        }
+
+        // Тряска экрана
+        shake = isHeavy ? 15 : 5;
+        playSound('punch');
+
+        // Комбо
+        if (this.isPlayer === false) { // Если бьют врага
+            combo++; comboTimer = 60;
+            let comboEl = document.getElementById('combo-text');
+            comboEl.innerText = `COMBO x${combo}`;
+            comboEl.style.opacity = 1;
+            if(combo >= 3) { comboEl.style.color = '#f00'; comboEl.style.fontSize = '50px'; }
+        }
+
+        // UI
+        if (this.isPlayer) document.getElementById('p1-hp').style.width = Math.max(0, this.hp) + '%';
+        else document.getElementById('p2-hp').style.width = Math.max(0, this.hp) + '%';
+
+        if (this.hp <= 0) {
+            this.hp = 0;
+            if(isHeavy) { // Разлетается на куски при сильном ударе
+                for(let i=0; i<40; i++) particles.push(new Particle(this.x, this.y - 50, '#a00'));
+            }
+            endGame(this.isPlayer ? "ТЫ УБИТ" : "ТЫ ПОБЕДИЛ");
+        }
+    }
+
+    draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.scale(this.facing, 1); // Поворот в сторону
+
+        let headX = 0, headY = -80;
+        let bodyX = 0, bodyY = -40;
+        let armAngle = 0, legAngle = 0;
+
+        // Анимации
+        if (this.state === 'idle') {
+            headY += Math.sin(this.animTime) * 2;
+            bodyY += Math.sin(this.animTime) * 2;
+        } else if (this.state === 'walk') {
+            legAngle = Math.sin(this.animTime * 2) * 0.5;
+        } else if (this.state === 'punch') {
+            armAngle = -Math.PI / 2; // Рука вперед
+        } else if (this.state === 'kick') {
+            legAngle = -Math.PI / 2.5; // Нога вперед
+        } else if (this.state === 'hit') {
+            headX = -10; bodyX = -5; // Отклонение назад
+        }
+
+        // Тень
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath(); ctx.ellipse(0, 0, 30, 10, 0, 0, Math.PI*2); ctx.fill();
+
+        // Кости (Стикмен)
+        ctx.strokeStyle = this.color;
+        ctx.lineWidth = 6;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = this.color;
+
+        // Ноги
+        ctx.beginPath();
+        ctx.moveTo(bodyX, bodyY);
+        ctx.lineTo(-15, -15);
+        ctx.lineTo(-20, 0);
+        ctx.moveTo(bodyX, bodyY);
+        ctx.lineTo(15, -15);
+        if (this.state === 'kick') {
+            ctx.lineTo(40, -30); // Пинок
+        } else {
+            ctx.lineTo(20, 0);
+        }
+        ctx.stroke();
+
+        // Тело
+        ctx.beginPath();
+        ctx.moveTo(bodyX, bodyY);
+        ctx.lineTo(headX, headY);
+        ctx.stroke();
+
+        // Руки
+        ctx.beginPath();
+        ctx.moveTo(bodyX, bodyY);
+        if (this.state === 'punch') {
+            ctx.lineTo(45, bodyY - 10); // Прямой удар
+        } else {
+            ctx.lineTo(-20, bodyY + 10);
+            ctx.moveTo(bodyX, bodyY);
+            ctx.lineTo(20, bodyY + 10);
+        }
+        ctx.stroke();
+
+        // Голова
+        ctx.fillStyle = this.color;
+        ctx.beginPath(); ctx.arc(headX, headY, 12, 0, Math.PI*2); ctx.fill();
+
+        // Глаз (красная точка)
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(headX + 5, headY - 2, 3, 0, Math.PI*2); ctx.fill();
+
+        ctx.restore();
+    }
+}
+
+// --- УПРАВЛЕНИЕ ---
+const keys = { left: false, right: false };
+let aiTimer = 0;
+
+function setupControls() {
+    const bind = (id, startFn, endFn) => {
+        let el = document.getElementById(id);
+        el.addEventListener('touchstart', (e) => { e.preventDefault(); startFn(); }, {passive: false});
+        el.addEventListener('touchend', (e) => { e.preventDefault(); if(endFn) endFn(); }, {passive: false});
+    };
+
+    bind('btn-left', () => keys.left = true, () => keys.left = false);
+    bind('btn-right', () => keys.right = true, () => keys.right = false);
+    bind('btn-jump', () => { if(player.isGrounded && player.state !== 'hit') { player.vy = -12; player.isGrounded = false; } });
+    bind('btn-punch', () => { if(player.state === 'idle' || player.state === 'walk') { player.state = 'punch'; player.stateTimer = 20; player.attackHit = false; playSound('swing'); } });
+    bind('btn-kick', () => { if(player.state === 'idle' || player.state === 'walk') { player.state = 'kick'; player.stateTimer = 30; player.attackHit = false; playSound('swing'); } });
+
+    document.addEventListener('keydown', (e) => {
+        if(e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = true;
+        if(e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = true;
+        if(e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'Space') {
+            if(player.isGrounded && player.state !== 'hit') { player.vy = -12; player.isGrounded = false; }
+        }
+        if(e.code === 'KeyJ' || e.code === 'Enter') { if(player.state === 'idle' || player.state === 'walk') { player.state = 'punch'; player.stateTimer = 20; player.attackHit = false; playSound('swing'); } }
+        if(e.code === 'KeyK') { if(player.state === 'idle' || player.state === 'walk') { player.state = 'kick'; player.stateTimer = 30; player.attackHit = false; playSound('swing'); } }
+    });
+    document.addEventListener('keyup', (e) => {
+        if(e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = false;
+        if(e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = false;
+    });
+}
+setupControls();
+
+// --- ИГРОВОЙ ЦИКЛ ---
+function startGame() {
+    initAudio();
+    document.getElementById('menu').style.display = 'none';
+    document.getElementById('game-over').style.display = 'none';
+    document.getElementById('controls').style.display = 'flex';
+    
+    player = new Fighter(W * 0.3, '#00ffff', true);
+    enemy = new Fighter(W * 0.7, '#ff0000', false);
+    particles = [];
+    combo = 0; comboTimer = 0; shake = 0;
+    
+    document.getElementById('p1-hp').style.width = '100%';
+    document.getElementById('p2-hp').style.width = '100%';
+    document.getElementById('combo-text').style.opacity = 0;
+    document.getElementById('combo-text').style.fontSize = '40px';
+    
+    isPlaying = true;
+    gameOver = false;
+    keys.left = false; keys.right = false;
+}
+
+function endGame(text) {
+    gameOver = true;
+    setTimeout(() => {
+        playSound('ko');
+        document.getElementById('game-over').style.display = 'flex';
+        document.getElementById('result-text').innerText = text;
+        document.getElementById('result-text').style.color = text.includes("ПОБЕДИЛ") ? '#0f0' : '#f00';
+        document.getElementById('controls').style.display = 'none';
+    }, 1000);
+}
+
+function updateAI() {
+    if (!isPlaying || gameOver || enemy.state === 'hit') return;
+    
+    let dist = player.x - enemy.x;
+    enemy.facing = dist > 0 ? 1 : -1;
+
+    if (enemy.state === 'idle' || enemy.state === 'walk') {
+        aiTimer--;
+        if (aiTimer <= 0) {
+            if (Math.abs(dist) < 110) {
+                // Атака
+                if (Math.random() > 0.5) { enemy.state = 'punch'; enemy.stateTimer = 20; }
+                else { enemy.state = 'kick'; enemy.stateTimer = 30; }
+                enemy.attackHit = false;
+                playSound('swing');
+                aiTimer = 40 + Math.random()*30;
+            } else {
+                // Идти
+                enemy.vx = enemy.facing * 3;
+                enemy.state = 'walk';
+                aiTimer = 10;
+            }
+        }
+    }
+}
+
+// --- ОТРИСОВКА ---
+function drawBackground() {
+    let grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#000');
+    grad.addColorStop(1, '#300'); // Темно-красный низ
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+
+    // Луна
+    ctx.fillStyle = 'rgba(255, 0, 0, 0.1)';
+    ctx.beginPath(); ctx.arc(W/2, H/3, 150, 0, Math.PI*2); ctx.fill();
+
+    // Земля
+    ctx.fillStyle = '#111';
+    ctx.fillRect(0, groundY, W, H - groundY);
+    ctx.fillStyle = '#500'; // Кровавая линия
+    ctx.fillRect(0, groundY, W, 2);
+}
+
+function gameLoop() {
+    // Тряска экрана
+    if (shake > 0) {
+        ctx.save();
+        ctx.translate((Math.random()-0.5)*shake, (Math.random()-0.5)*shake);
+        shake *= 0.9;
+        if (shake < 0.5) shake = 0;
+    } else {
+        ctx.save();
+    }
+
+    drawBackground();
+    
+    if (isPlaying && !gameOver) {
+        if (player.state !== 'hit' && player.state !== 'punch' && player.state !== 'kick') {
+            if (keys.left) { player.vx = -5; player.facing = -1; player.state = 'walk'; }
+            else if (keys.right) { player.vx = 5; player.facing = 1; player.state = 'walk'; }
+            else if (player.isGrounded) { player.state = 'idle'; }
+        }
+        
+        updateAI();
+        player.update();
+        enemy.update();
+
+        // Комбо таймер
+        if (comboTimer > 0) {
+            comboTimer--;
+            if (comboTimer === 0) {
+                combo = 0;
+                document.getElementById('combo-text').style.opacity = 0;
+            }
+        }
+    }
+    
+    if (player && enemy) {
+        // Отрисовка персонажей
+        player.draw();
+        enemy.draw();
+        
+        // Отрисовка частиц (кровь)
+        for(let i = particles.length - 1; i >= 0; i--) {
+            particles[i].update();
+            particles[i].draw();
+            if (particles[i].life <= 0) particles.splice(i, 1);
+        }
+    }
+
+    ctx.restore();
+    requestAnimationFrame(gameLoop);
+}
+
+document.getElementById('start-btn').addEventListener('click', startGame);
+document.getElementById('restart-btn').addEventListener('click', startGame);
+
+gameLoop();
+</script>
+</body>
+</html>
